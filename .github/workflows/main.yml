@@ -1,0 +1,72 @@
+name: Build Dual Dissonance (VST3 / AU)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build (${{ matrix.os_label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            os_label: macOS-Universal-VST3-AU
+            cmake_extra: "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+            artifact_name: DualDissonance-macOS-VST3-AU
+          - os: windows-latest
+            os_label: Windows-VST3
+            cmake_extra: ""
+            artifact_name: DualDissonance-Windows-VST3
+          - os: ubuntu-latest
+            os_label: Linux-VST3
+            cmake_extra: ""
+            artifact_name: DualDissonance-Linux-VST3
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux audio dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libjack-jackd2-dev ladspa-sdk \
+            libfreetype6-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
+            libxinerama-dev libxrandr-dev libxrender-dev \
+            libglu1-mesa-dev mesa-common-dev pkg-config ninja-build
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_extra }} -DBUILD_DSP_TESTS=ON
+
+      - name: Build plugin and DSP tests
+        run: |
+          cmake --build build --config Release --parallel
+
+      - name: Run DSP unit tests
+        run: |
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package built plugin binaries
+        shell: bash
+        run: |
+          mkdir -p dist
+          find build/DualDissonance_artefacts -maxdepth 4 \( -name "*.vst3" -o -name "*.component" -o -name "*.app" \) -prune -exec cp -R {} dist/ \;
+          find build/DualDissonance_artefacts -maxdepth 4 -type f \( -name "*.exe" -o -name "Dual Dissonance" \) -exec cp {} dist/ \;
+          ls -la dist/
+
+      - name: Upload downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/
+          retention-days: 90
